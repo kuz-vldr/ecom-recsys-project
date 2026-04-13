@@ -1,0 +1,36 @@
+version: "3.9"
+
+services:
+  recsys-app:
+    build: .
+    container_name: recsys_app
+    command: uvicorn src.recsys_service.app:app --host 0.0.0.0 --port 8000
+    ports:
+      - "8000:8000"
+    volumes:
+      - .:/app
+
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: recsys_prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    depends_on:
+      - recsys-app
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: recsys_grafana
+    ports:
+      - "3000:3000"
+    volumes:
+      - grafana-storage:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+    depends_on:
+      - prometheus
+
+volumes:
+  grafana-storage:
+
