@@ -23,9 +23,11 @@ STRATEGY_TO_PATHS = {
         RECS_DIR / "top_popular_recommendations.parquet",
         RECS_DIR / "top_popular.parquet",
     ],
-    "als": [RECS_DIR / "als_recommendations.parquet"],
-    "xgbranker": [RECS_DIR / "xgbranker_recommendations.parquet"],
-    "hybrid": [RECS_DIR / "xgbranker_als_recommendations.parquet"],
+    "i2i": [RECS_DIR / "i2i_recommendations.parquet"],
+    # Keep legacy name for backward compatibility in API contracts.
+    "als": [RECS_DIR / "als_base_recommendations.parquet", RECS_DIR / "als_recommendations.parquet"],
+    "als_base": [RECS_DIR / "als_base_recommendations.parquet", RECS_DIR / "als_recommendations.parquet"],
+    "als_feature_enhanced": [RECS_DIR / "als_feature_enhanced_recommendations.parquet"],
 }
 
 app = FastAPI(title="Ecom RecSys Service", version="0.1.0")
@@ -59,16 +61,32 @@ def _extract_items(df: pd.DataFrame, visitorid: int, k: int) -> list[int]:
     return []
 
 
+def _extract_global_top_items(df: pd.DataFrame, k: int) -> list[int]:
+    if "itemid" not in df.columns:
+        return []
+
+    base_df = df.copy()
+    if "rank" in base_df.columns:
+        base_df = base_df.sort_values("rank", ascending=True)
+
+    # Deduplicate items because personalized files often repeat item ids per user.
+    return base_df["itemid"].drop_duplicates().astype(int).head(k).tolist()
+
+
 def _get_recommendations(visitorid: int, k: int, strategy: str) -> tuple[list[int], str]:
     if strategy == "auto":
-        ordered = ["hybrid", "xgbranker", "als", "top"]
+        ordered = ["als_feature_enhanced", "als_base", "i2i", "top"]
     else:
         ordered = [strategy]
 
     first_error: Exception | None = None
     for selected in ordered:
         try:
-            items = _extract_items(_load_strategy_df(selected), visitorid=visitorid, k=k)
+            df = _load_strategy_df(selected)
+            items = _extract_items(df, visitorid=visitorid, k=k)
+            if not items and selected == "top":
+                # Fallback for unseen users: return global top list.
+                items = _extract_global_top_items(df, k=k)
             if items:
                 return items, selected
         except Exception as exc:  # pragma: no cover
@@ -89,7 +107,10 @@ def health() -> dict[str, str]:
 def predict(
     visitorid: int = Query(...),
     k: int = Query(DEFAULT_K, ge=1, le=100),
-    strategy: str = Query(DEFAULT_STRATEGY, pattern="^(auto|top|als|xgbranker|hybrid)$"),
+    strategy: str = Query(
+        DEFAULT_STRATEGY,
+        pattern="^(auto|top|i2i|als|als_base|als_feature_enhanced)$",
+    ),
 ) -> JSONResponse:
     start = perf_counter()
     PREDICT_REQUESTS_TOTAL.inc()

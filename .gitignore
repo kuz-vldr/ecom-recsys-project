@@ -3,15 +3,19 @@ __pycache__/
 __init__.py
 .pytest_cache/
 .ipynb_checkpoints/
+.env
 
 mlruns/
 mlflow.db
 
-data/recommendations/*.parquet
-data/prepared/*.parquet
+data
 grafana
 category_tree.csv
 events.csv
 item_properties_part1.csv
 item_properties_part2.csv
+metrics_table.csv
 
+01_eda.ipynb
+02_modeling.ipynb
+archive

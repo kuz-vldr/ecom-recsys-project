@@ -1,74 +1,75 @@
 # Ecom RecSys — рекомендации товаров
 
-Проект рекомендательной системы для e-commerce на пользовательских событиях (`view`, `addtocart`, `transaction`).
+Проект по рекомендации товаров в e-commerce на пользовательских событиях `view`, `addtocart`, `transaction`.
 
 ## Содержание
 
-- Постановка задачи
-- Метрики: выбор и влияние на бизнес
-- Архитектура репозитория
-- Требования и установка
-- Данные и порядок работы
-- Ноутбуки
-- Воспроизводимость
-- MLflow
-- REST API
-- Примеры curl
-- Docker
-- Мониторинг
+- [Постановка задачи](#постановка-задачи)
+- [Метрики: выбор и влияние на бизнес](#метрики-выбор-и-влияние-на-бизнес)
+- [Архитектура репозитория](#архитектура-репозитория)
+- [Требования и установка](#требования-и-установка)
+- [Данные и порядок работы](#данные-и-порядок-работы)
+- [Ноутбуки](#ноутбуки)
+- [Воспроизводимость](#воспроизводимость)
+- [MLflow](#mlflow)
+- [REST API](#rest-api)
+- [Примеры curl](#примеры-curl)
+- [Docker](#docker)
+- [Мониторинг](#мониторинг)
 
 ## Постановка задачи
 
-**Бизнес-контекст:** повысить эффективность рекомендательной ленты и увеличить число добавлений товаров в корзину, что в дальнейшем влияет на выручку и GMV.
+**Бизнес-контекст:** повысить эффективность рекомендательной ленты и увеличить число целевых действий пользователя (в первую очередь `addtocart`), что влияет на выручку и GMV.
 
-**ML-формулировка:** для каждого пользователя сформировать top-`k` товаров с наибольшей вероятностью события `addtocart`.
+**ML-формулировка:** для каждого пользователя сформировать топ-`k` товаров с наибольшей вероятностью взаимодействия в целевом окне.
 
-В `notebooks/modeling.ipynb` реализованы и сравнены модели:
-
-- **TopPopular**;
-- **ALS**;
-- **XGBRanker** (reranking кандидатов);
-- **XGBRanker + ALS** (гибрид).
+Оффлайн в `notebooks/modeling.ipynb` считаются ранжирующие метрики при фиксированном `k` (по умолчанию `5`) для нескольких стратегий рекомендаций.
 
 ## Метрики: выбор и влияние на бизнес
 
-Фиксируем `k = 5` как типичный размер блока рекомендаций в UI.
+Выбор `k = 5` отражает типичный размер рекомендательного блока в интерфейсе; при изменении числа слотов метрики пересчитываются с тем же смыслом.
 
 ### Что считаем успехом
 
-Релевантным считается товар, который пользователь добавил в корзину (`addtocart`) в валидационном периоде.
+Релевантным считается товар, с которым пользователь совершил целевое действие в валидационном периоде (прежде всего `addtocart`).
 
 ### Связка «метрика — бизнес»
 
-| Метрика | Что измеряет | Влияние на бизнес |
-| --- | --- | --- |
-| **Precision@k** | Доля релевантных товаров в top-k | Меньше нерелевантных показов, выше конверсия блока |
-| **Recall@k** | Доля пойманных релевантных товаров | Ниже потери потенциальных добавлений в корзину |
-| **MAP@k** | Качество порядка релевантных товаров | Важные товары поднимаются выше |
-| **NDCG@k** | Позиционное качество с дисконтом | Метрика ближе к реальному поведению в ленте |
+| Метрика | Что измеряет | Влияние на бизнес-показатели |
+|--------|----------------|------------------------------|
+| **Precision@k** | Доля релевантных товаров в топ-`k`. | Меньше нерелевантных показов, выше эффективность слота и вероятность конверсии блока. |
+| **Recall@k** | Доля релевантных товаров, попавших в топ-`k`. | Ниже риск упустить товары, которые пользователь потенциально добавит в корзину. |
+| **MAP@k** | Качество ранжирования с учетом позиции релевантных товаров. | Более ценные товары поднимаются выше, повышая отдачу первых позиций. |
+| **NDCG@k** | Позиционное качество с дисконтом по позиции. | Лучше соответствует реальному просмотру ленты и качеству пользовательского опыта. |
+
+### Как читать метрики вместе
+
+- Высокий `precision` и низкий `recall` — точные, но узкие рекомендации.
+- Высокий `recall` и низкий `precision` — широкий охват с ростом шума.
+- `MAP` и `NDCG` помогают выбрать модель, которая лучше расставляет приоритеты внутри списка.
 
 ## Архитектура репозитория
 
 | Путь | Назначение |
-| --- | --- |
-| `notebooks/eda.ipynb` | EDA, проверка данных и подготовка `events_clean.parquet` |
-| `notebooks/modeling.ipynb` | Эксперименты: TopPopular, ALS, XGBRanker, XGBRanker+ALS, MLflow |
-| `src/recsys_service/app.py` | FastAPI сервис с `/health`, `/predict`, `/metrics` |
-| `src/recsys_service/training.py` | Обучение простого TopPopular baseline |
-| `test_recsys_service.py` | Проверка API по разным стратегиям |
+|------|------------|
+| `notebooks/eda.ipynb` | EDA, анализ всех исходных таблиц, подготовка промежуточных данных |
+| `notebooks/modeling.ipynb` | Обучение и оценка `TopPopular`, `i2i`, `ALS_base`, `ALS_feature_enhanced`, логирование в MLflow |
+| `src/recsys_service/app.py` | FastAPI сервис: `/health`, `/predict`, `/metrics` |
+| `src/recsys_service/training.py` | Скрипт базовой подготовки/обучения TopPopular |
+| `test_recsys_service.py` | Smoke-тест API по стратегиям |
 | `load_test_recsys.py` | Нагрузочный тест сервиса |
-| `mlflow/run_mlflow.sh` | Скрипт запуска MLflow tracking server |
-| `dags/retrain_recsys.py` | Airflow DAG дообучения |
-| `prometheus/prometheus.yml` | Конфиг сбора метрик Prometheus |
-| `grafana/provisioning/` | Автоподключение datasource и дашборда |
-| `Dockerfile`, `docker-compose.yml` | Контейнеризация API + мониторинг |
-| `MONITORING.md` | Описание эксплуатационных метрик |
+| `prometheus/prometheus.yml` | Конфиг scrape метрик Prometheus |
+| `grafana.json` | Дашборд Grafana для ручного импорта |
+| `docker-compose.yml`, `Dockerfile` | Контейнеризация API + Prometheus + Grafana |
+| `MONITORING.md` | Пояснения по метрикам мониторинга |
 
 ## Требования и установка
 
-- **Python:** 3.10+
+- **Python:** 3.10.
+- Рекомендуется виртуальное окружение:
 
 ```bash
+cd ecom-recsys-project
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -U pip
@@ -77,7 +78,7 @@ pip install -r requirements.txt
 
 ## Данные и порядок работы
 
-Ожидаются файлы в корне проекта:
+Ожидаются исходные файлы в каталоге проекта (или в `archive/`):
 
 - `events.csv`
 - `category_tree.csv`
@@ -86,73 +87,113 @@ pip install -r requirements.txt
 
 Рекомендуемый порядок:
 
-1. Выполнить `notebooks/eda.ipynb` для первичного анализа и подготовки `data/prepared/events_clean.parquet`.
-2. Выполнить `notebooks/modeling.ipynb` для обучения/оценки моделей и логирования в MLflow.
-3. Получить артефакты рекомендаций в `data/recommendations/`.
-4. Запустить API и проверить онлайн-предсказания.
+1. Выполнить `notebooks/eda.ipynb` для анализа данных.
+2. Выполнить `notebooks/modeling.ipynb` для обучения, оффлайн-оценки и логирования в MLflow.
+3. Проверить, что parquet-файлы рекомендаций появились в `data/recommendations/`.
+4. Запустить сервис и выполнить проверку `test_recsys_service.py`.
+
+**Экспорт для REST-сервиса.** API читает рекомендации из:
+
+- `data/recommendations/top_popular_recommendations.parquet`
+- `data/recommendations/i2i_recommendations.parquet`
+- `data/recommendations/als_base_recommendations.parquet`
+- `data/recommendations/als_feature_enhanced_recommendations.parquet`
 
 ## Ноутбуки
 
-| Ноутбук | Вход | Выход |
-| --- | --- | --- |
-| `notebooks/eda.ipynb` | CSV-таблицы событий/категорий/свойств | Базовая аналитика, `data/prepared/events_clean.parquet` |
-| `notebooks/modeling.ipynb` | `events_clean.parquet` или `events.csv` | Метрики моделей, MLflow run'ы, parquet-рекомендации |
+| Ноутбук | Вход | Выход / результат |
+|---------|------|-------------------|
+| `notebooks/eda.ipynb` | `events.csv`, `category_tree.csv`, `item_properties_part*.csv` | EDA, проверки качества данных, подготовка таблиц для моделинга |
+| `notebooks/modeling.ipynb` | Подготовленные данные EDA | Метрики моделей, run'ы MLflow, parquet рекомендаций |
+
 
 ## Воспроизводимость
 
-- Зафиксированы зависимости в `requirements.txt`.
-- Используется `random_state = 42`.
-- Параметр ранжирования по умолчанию: `top_k = 5`.
-- Артефакты моделей сохраняются в `data/recommendations/`.
+- В ноутбуках используется фиксированный `random_state = 42`.
+- По умолчанию `top_k = 5`.
+- Сплит данных выполняется по фиксированным временным границам.
+- Артефакты рекомендаций сохраняются в `data/recommendations/`.
 
 ## MLflow
 
 По умолчанию используется tracking URI `http://127.0.0.1:5000`.
 
-Быстрый старт:
+**Быстрый старт**:
 
 ```bash
-chmod +x mlflow/run_mlflow.sh
-./mlflow/run_mlflow.sh
+export $(cat .env | xargs)
+sh mlflow/run_flow.sh
 ```
 
 В `notebooks/modeling.ipynb` создаются отдельные run'ы для:
 
-- `TopPopular`;
-- `ALS`;
-- `XGBRanker`;
-- `XGBRanker+ALS`.
+- `TopPopular`
+- `i2i`
+- `ALS_base`
+- `ALS_feature_enhanced`
+
+Для всех моделей логируются единообразные метрики: `precision_at_k`, `recall_at_k`, `map_at_k`, `ndcg_at_k`.
 
 ## REST API
 
-Запуск:
+Запуск (из корня `ecom-recsys-project`, с активированным venv):
 
 ```bash
 uvicorn src.recsys_service.app:app --host 0.0.0.0 --port 8000
 ```
 
-Эндпоинты:
+Проверка (в другом терминале):
 
-- `GET /health`
-- `GET /predict`
-- `GET /metrics`
+```bash
+python test_recsys_service.py
+```
 
-Параметры `GET /predict`:
+Переменные окружения для тестов:
 
-- `visitorid` — id пользователя;
-- `k` — длина списка рекомендаций;
-- `strategy` — `auto | top | als | xgbranker | hybrid`.
+| Переменная | По умолчанию | Назначение |
+|------------|--------------|------------|
+| `RECSYS_SERVICE_BASE_URL` | `http://127.0.0.1:8000` | Базовый URL сервиса |
+| `RECSYS_SERVICE_TIMEOUT` | `30` | Таймаут HTTP, сек |
+| `RECSYS_TEST_TOP_K` | `5` | Длина списка для smoke-теста |
+| `RECSYS_TEST_VISITOR_ID` | авто-поиск | Явный `visitorid` для теста |
 
-## Примеры curl
+### Примеры curl
+
+Проверка здоровья сервиса:
 
 ```bash
 curl -sS http://127.0.0.1:8000/health
+```
+
+Рекомендации (`strategy`: `auto | top | i2i | als | als_base | als_feature_enhanced`):
+
+```bash
 curl -sS "http://127.0.0.1:8000/predict?visitorid=257597&k=5&strategy=auto"
-curl -sS "http://127.0.0.1:8000/predict?visitorid=257597&k=5&strategy=hybrid"
+```
+
+Метрики Prometheus:
+
+```bash
 curl -sS http://127.0.0.1:8000/metrics
 ```
 
 ## Docker
+
+**Требования:** установлены Docker и плагин `docker compose`.
+
+Стек описан в `docker-compose.yml`: FastAPI-приложение, Prometheus и Grafana.
+
+### Состав сервисов
+
+| Сервис | Образ / сборка | Назначение |
+|--------|-----------------|------------|
+| `recsys-app` | Сборка из `Dockerfile` | REST API рекомендаций |
+| `prometheus` | `prom/prometheus:latest` | Скрапинг `http://recsys-app:8000/metrics` |
+| `grafana` | `grafana/grafana:latest` | UI мониторинга |
+
+### Сборка и запуск
+
+Из каталога `ecom-recsys-project`:
 
 ```bash
 docker compose build
@@ -165,25 +206,33 @@ docker compose up -d
 docker compose down
 ```
 
-Сервисы на хосте:
+Логи приложения:
 
-- `8000` — API;
-- `9090` — Prometheus;
-- `3000` — Grafana.
+```bash
+docker compose logs -f recsys-app
+```
+
+### Порты на хосте
+
+| Порт | Сервис |
+|------|--------|
+| `8000` | HTTP API (`/health`, `/predict`, `/metrics`) |
+| `9090` | Prometheus UI |
+| `3000` | Grafana UI |
 
 ## Мониторинг
 
-Экспортируемые метрики:
+Ключевые метрики сервиса:
 
 - `recsys_predict_requests_total`
 - `recsys_predict_errors_total`
 - `recsys_predict_latency_seconds`
 - `recsys_recommendation_list_size`
 
-Для генерации нагрузки:
+Чтобы увидеть динамику метрик, можно сгенерировать нагрузку:
 
 ```bash
 python load_test_recsys.py
 ```
 
-Подробности по интерпретации метрик — в `MONITORING.md`.
+Дашборд можно импортировать из файла `grafana.json` вручную.

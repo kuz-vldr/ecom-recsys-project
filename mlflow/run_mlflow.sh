@@ -1,16 +1,15 @@
-#!/usr/bin/env bash
-set -euo pipefail
-
-HOST="${MLFLOW_HOST:-0.0.0.0}"
-PORT="${MLFLOW_PORT:-5000}"
-BACKEND_STORE_URI="${MLFLOW_BACKEND_STORE_URI:-sqlite:///mlflow.db}"
-ARTIFACT_ROOT="${MLFLOW_ARTIFACT_ROOT:-./mlruns}"
-
-mkdir -p "${ARTIFACT_ROOT#file://}"
-
+export MLFLOW_S3_ENDPOINT_URL=https://storage.yandexcloud.net 
+export AWS_ACCESS_KEY_ID=$AWS_ACCESS_KEY_ID 
+export AWS_SECRET_ACCESS_KEY=$AWS_SECRET_ACCESS_KEY 
+export AWS_BUCKET_NAME=$S3_BUCKET_NAME 
+export DB_DESTINATION_USER=$DB_DESTINATION_USER 
+export DB_DESTINATION_PASSWORD=$DB_DESTINATION_PASSWORD 
+export DB_DESTINATION_HOST=$DB_DESTINATION_HOST 
+export DB_DESTINATION_PORT=$DB_DESTINATION_PORT 
+export DB_DESTINATION_NAME=$DB_DESTINATION_NAME 
+ 
 mlflow server \
-  --host "$HOST" \
-  --port "$PORT" \
-  --backend-store-uri "$BACKEND_STORE_URI" \
-  --default-artifact-root "$ARTIFACT_ROOT"
-
+    --registry-store-uri postgresql://$DB_DESTINATION_USER:$DB_DESTINATION_PASSWORD@$DB_DESTINATION_HOST:$DB_DESTINATION_PORT/$DB_DESTINATION_NAME\
+    --backend-store-uri postgresql://$DB_DESTINATION_USER:$DB_DESTINATION_PASSWORD@$DB_DESTINATION_HOST:$DB_DESTINATION_PORT/$DB_DESTINATION_NAME\
+    --default-artifact-root s3://$AWS_BUCKET_NAME\
+    --no-serve-artifacts 
